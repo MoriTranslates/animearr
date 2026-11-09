@@ -37,10 +37,31 @@ export function withoutTitle(name: string, title: string): string | null {
   return m ? name.slice(m[0].length) : null;
 }
 
+/** The season a folder inside a download names ("Season 2", "S02", "Series 3"), deepest first; null when none does. */
+export function folderSeason(dir: string | undefined): number | null {
+  const parts = (dir ?? "")
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .reverse();
+  for (const p of parts) {
+    const m = /^(?:season|series|s)[\s._-]*0*(\d{1,2})(?![\d])/i.exec(p);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 export function identify(
   name: string,
   ctx: IdentifyContext,
-  opts: { publishDate?: number | null; tvdbId?: number; parsed?: ParsedRelease; expect?: number[]; inPack?: boolean } = {},
+  opts: {
+    publishDate?: number | null;
+    tvdbId?: number;
+    parsed?: ParsedRelease;
+    expect?: number[];
+    inPack?: boolean;
+    /** The file's folder inside the download (or show folder), for `inPack`: "Season 2/" limits it to season 2. */
+    packDir?: string;
+  } = {},
 ): Identification {
   const original = opts.parsed ?? parseRelease(name);
   let parsed = original;
@@ -98,15 +119,19 @@ export function identify(
   // "Taimadou Gakuen", absolute 35) → the show's own title is cut off the name and the rest read for the episode.
   // "01 - Starting Potential" (no show name at all) → episode 1, only when the grab's episodes are known (`expect`).
   // Never for search results or RSS: there a name without the show's title must not match. The episode must be one the
-  // grab is for, and never a creditless opening/ending.
+  // grab is for, never a creditless opening/ending, and in a season folder ("Season 2/01 - x.mkv") of that season: a
+  // multi-season pack's "01" is not season 1's episode 1.
   if (!cands.length && opts.inPack && opts.tvdbId !== undefined && !original.creditless) {
     const titles = ctx.index.titlesFor(opts.tvdbId).sort((a, b) => b.length - a.length);
+    const dirSeason = folderSeason(opts.packDir);
     const check = (r: Resolution) =>
       !r.episodes.length
         ? "no episode number after the show's title"
         : opts.expect?.length && !r.episodes.every((e) => opts.expect!.includes(e.id))
           ? `${r.label} isn't one of the episodes this download is for`
-          : null;
+          : dirSeason !== null && r.episodes.some((e) => e.season !== dirSeason)
+            ? `${r.label} isn't in season ${dirSeason}, the season its folder names`
+            : null;
     const stripped = titles.map((t) => [t, withoutTitle(name, t)] as const).find(([, rest]) => rest !== null);
     const bare = /^(\d{1,3})(?:v\d)?(?=$|[\s._-])/.exec(name.replace(/\.[a-z0-9]{2,4}$/i, ""));
     if (stripped) {

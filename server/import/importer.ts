@@ -378,7 +378,12 @@ export async function planImport(
     else {
       // A download picked for this show: its file names may leave the show's title out (`inPack`); the episodes it is
       // for settle a tie between readings, as in the automatic import.
-      const id = identify(path.basename(f), ctx, { tvdbId: input.tvdbId, expect: input.episodeIds, inPack: true });
+      const id = identify(path.basename(f), ctx, {
+        tvdbId: input.tvdbId,
+        expect: input.episodeIds,
+        inPack: true,
+        packDir: st.isDirectory() ? path.dirname(path.relative(real, f)) : undefined,
+      });
       // A file in the download's extras folder ("NCED & NCOP", "Extras", …) is never a regular episode.
       const extra =
         st.isDirectory() &&

@@ -492,7 +492,7 @@ export interface FileMapOpts {
   /** Episodes the grab wants (an episode grab), or empty for a movie grab. */
   wantedIds: number[];
   /** File name → its episodes (the importer's mapping: identify with the show's context; null = unmapped). */
-  resolve: (basename: string) => number[] | null;
+  resolve: (basename: string, relPath?: string) => number[] | null;
   /** Keep creditless OP/ED files nobody asked for (the show's creditless setting), unless the library has them. */
   keepCreditless: boolean;
   hasFile?: (episodeId: number) => boolean;
@@ -540,7 +540,7 @@ export function planFiles(files: BatchFile[], o: FileMapOpts): FilePlan {
     const covered = new Set<number>();
     for (const v of videos) {
       const b = base(v.name);
-      const ids = o.resolve(b);
+      const ids = o.resolve(b, v.name);
       const creditless = !!parseRelease(b).creditless || isCreditlessTitle(stem(b));
       if (ids?.some((e) => o.wantedIds.includes(e))) {
         keep.add(v.index);

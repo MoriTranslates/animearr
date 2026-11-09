@@ -981,7 +981,12 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   if (inThis.length === 1 && wanted.length === 1) plan.push({ item: inThis[0], episodeIds: wanted });
   else
     for (const it of inThis) {
-      const id = identify(path.posix.basename(it.path), ctx, { tvdbId: row.tvdb_id, expect: wanted, inPack: true });
+      const id = identify(path.posix.basename(it.path), ctx, {
+        tvdbId: row.tvdb_id,
+        expect: wanted,
+        inPack: true,
+        packDir: path.posix.dirname(it.path.slice(folder.length + 1)),
+      });
       if (!id.resolution?.ok || id.resolution.confidence < minConf) continue;
       // Files in the download's extras folder ("NCED & NCOP", "Extras", …) are never regular episodes.
       if (inExtrasFolder(it.path.slice(folder.length + 1)) && id.resolution.episodes.some((e) => e.season > 0)) continue;

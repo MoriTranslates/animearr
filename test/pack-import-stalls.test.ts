@@ -23,7 +23,7 @@ process.env.ANIMEARR_NO_LOCK = "1";
 const { cache, db } = await import("../server/system/db.js");
 const { patchSettings } = await import("../server/system/settings.js");
 const { importAndVerify, keepAsIs } = await import("../server/grabs/pipeline.js");
-const { identify, withoutTitle } = await import("../server/core/identify.js");
+const { identify, withoutTitle, folderSeason } = await import("../server/core/identify.js");
 const { identifyContext } = await import("../server/search/search.js");
 const { fixesFor, liveFixesFor } = await import("../server/system/fixes.js");
 const { attentionSummary } = await import("../server/system/summary.js");
@@ -241,6 +241,33 @@ test("B: '01 - Starting Potential' maps only inside the grabbed pack, only to an
   // "01 - Creditless Opening" is never episode 1.
   const nc = identify("01 - Creditless Opening.mkv", ctx, { tvdbId: ANGE, expect: ids(82, all12), inPack: true });
   assert.ok(!nc.resolution?.ok || !nc.resolution.episodes.some((e) => e.season > 0), nc.summary);
+});
+
+test("B: in a multi-season pack, 'Season 2/01 - x' is never season 1's episode 1", () => {
+  const ctx = identifyContext();
+  const name = `${angeFile(1)}.mkv`;
+  const at = (packDir: string) =>
+    identify(name, ctx, { tvdbId: ANGE, expect: ids(82, all12), inPack: true, packDir }).resolution?.episodes.map((e) => e.id) ?? [];
+  assert.deepEqual(at("Season 2"), []);
+  assert.deepEqual(at("S02/Disc 1"), []);
+  assert.deepEqual(at("Season 1"), ids(82, [1]));
+  assert.deepEqual(at("Season 01/Disc 2"), ids(82, [1]));
+  assert.deepEqual(at("."), ids(82, [1]), "no season folder: as before");
+  // The title-cut reading obeys the folder too.
+  const taima = (packDir: string) =>
+    identify(taimaFile(1), ctx, { tvdbId: TAIMA, expect: ids(81, all12), inPack: true, packDir }).resolution?.ok ?? false;
+  assert.equal(taima("Season 2"), false);
+  assert.equal(taima("Season 1"), true);
+  for (const [dir, s] of [
+    ["Season 2", 2],
+    ["Series 3/x", 3],
+    ["S02", 2],
+    ["Specials", null],
+    ["Scans", null],
+    ["", null],
+    [undefined, null],
+  ] as const)
+    assert.equal(folderSeason(dir), s, String(dir));
 });
 
 test("B: the stuck Replace season imports, subtitles travel with their video, extras and scans stay out", async () => {

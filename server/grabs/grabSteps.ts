@@ -130,8 +130,10 @@ export function episodeFileOpts(tvdbId: number, wantedIds: number[]): FileMapOpt
   );
   return {
     wantedIds,
-    resolve: (name) => {
-      const id = identify(name, ctx, { tvdbId, expect: wantedIds, inPack: true });
+    resolve: (name, relPath) => {
+      // The file's folder inside the torrent ("Season 2/"), so a multi-season pack's "01" stays in its own season.
+      const packDir = relPath?.split(/[\\/]/).slice(0, -1).join("/");
+      const id = identify(name, ctx, { tvdbId, expect: wantedIds, inPack: true, packDir });
       return id.resolution?.ok && id.resolution.confidence >= minConf ? id.resolution.episodes.map((e) => e.id) : null;
     },
     keepCreditless: scopeFor(tvdbId).creditless,
