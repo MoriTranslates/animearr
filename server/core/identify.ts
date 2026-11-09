@@ -22,10 +22,25 @@ export interface Identification {
   summary: string;
 }
 
+/**
+ * The rest of a file name after the show's title at its start ("[HR] Taimadou Gakuen 35 Shiken Shoutai 01 [1080p].mkv"
+ * → " 01 [1080p].mkv"): group tags before it are skipped, case and punctuation don't count, and the title must end on a
+ * word boundary ("Ange Vierge" never matches "Ange ViergeX"). null when the name doesn't start with it.
+ */
+export function withoutTitle(name: string, title: string): string | null {
+  const words = title.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.length || words.join("").length < 3) return null;
+  // Words are letters and digits only: nothing in them needs escaping.
+  const m = new RegExp(`^(?:\\s*(?:\\[[^\\]]*\\]|\\([^)]*\\)))*[\\s._-]*${words.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`, "iu").exec(
+    name,
+  );
+  return m ? name.slice(m[0].length) : null;
+}
+
 export function identify(
   name: string,
   ctx: IdentifyContext,
-  opts: { publishDate?: number | null; tvdbId?: number; parsed?: ParsedRelease; expect?: number[] } = {},
+  opts: { publishDate?: number | null; tvdbId?: number; parsed?: ParsedRelease; expect?: number[]; inPack?: boolean } = {},
 ): Identification {
   const original = opts.parsed ?? parseRelease(name);
   let parsed = original;
@@ -77,6 +92,30 @@ export function identify(
       (r) => (r.episodes.length === last + 1 ? null : `the show doesn't hold episodes 0-${last}`),
       `read as episodes 0-${last} of "${zero[1]}" because "${parsed.title}" is not a known title: confirm it by hand`,
     );
+  }
+  // A file inside a download already grabbed (or picked) for this show (`inPack`): pack files often name the show in a
+  // way the parser can't read alone. "Taimadou Gakuen 35 Shiken Shoutai 01" (a number in the title: the parser takes
+  // "Taimadou Gakuen", absolute 35) → the show's own title is cut off the name and the rest read for the episode.
+  // "01 - Starting Potential" (no show name at all) → episode 1, only when the grab's episodes are known (`expect`).
+  // Never for search results or RSS: there a name without the show's title must not match. The episode must be one the
+  // grab is for, and never a creditless opening/ending.
+  if (!cands.length && opts.inPack && opts.tvdbId !== undefined && !original.creditless) {
+    const titles = ctx.index.titlesFor(opts.tvdbId).sort((a, b) => b.length - a.length);
+    const check = (r: Resolution) =>
+      !r.episodes.length
+        ? "no episode number after the show's title"
+        : opts.expect?.length && !r.episodes.every((e) => opts.expect!.includes(e.id))
+          ? `${r.label} isn't one of the episodes this download is for`
+          : null;
+    const stripped = titles.map((t) => [t, withoutTitle(name, t)] as const).find(([, rest]) => rest !== null);
+    const bare = /^(\d{1,3})(?:v\d)?(?=$|[\s._-])/.exec(name.replace(/\.[a-z0-9]{2,4}$/i, ""));
+    if (stripped) {
+      const alt = parseRelease(`Title${stripped[1]}`);
+      if (!alt.creditless) retry({ ...alt, title: stripped[0], altTitles: [] }, check);
+    } else if (bare && opts.expect?.length && titles.length && !original.episodes.length && !original.absolute.length) {
+      const alt = parseRelease(`Title - ${bare[1]}`);
+      retry({ ...alt, title: ctx.index.library(opts.tvdbId)?.title ?? titles[0], altTitles: [] }, check);
+    }
   }
   const others = cands
     .slice(1)

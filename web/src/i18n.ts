@@ -1607,6 +1607,7 @@ const en = {
   "settings.tab.downloads": "Download folders",
   "fix.searching": "Searching again",
   "fix.kept": "Kept: it will be imported despite the check",
+  "fix.keptAsIs": "Done: those episodes keep their old files",
   "fix.next": "Trying the next release",
   "fix.ruleOff": "Rule switched off; grabs resume",
   "fix.importsOn": "Imports resumed",

@@ -15,6 +15,7 @@ export type FixAction =
   | "resumeImports" // AnimeArr's importer on, no review pause
   | "tryNext" // the next candidate of this grab
   | "retryImport" // import the kept download again, once the cause is fixed
+  | "keepAsIs" // a season replace that kept some old files: done as it stands
   | "interactiveSearch" // the interactive search for the episode/movie
   | "testConnection" // test a download client / service
   | "indexerHealth" // where indexer failures are shown
@@ -59,6 +60,12 @@ export function fixesFor(why: string, ctx: FixContext = {}): Fix[] {
   // The import itself broke off (a restart, a leftover file, a disk error): import it by hand from the same download.
   if (ctx.grabId && /restarted during the import|AnimeArr's importer: /i.test(why) && !/switched off|paused for a review/i.test(why))
     add({ action: "importManual", label: "Import manually…", params: { ...target, path: null, grabId: ctx.grabId } });
+  // A season replace that kept some old files (the new ones didn't pass the check): the library is fine as it is, so
+  // the first choice is to leave it so; then another version. Not while an old file is stuck in the bin.
+  if (ctx.grabId && /replace(?: season)?: .*kept (?:their|its) old file/i.test(why) && !/couldn't be put back/i.test(why)) {
+    add({ action: "keepAsIs", label: "Keep as it is", params: { grabId: ctx.grabId } });
+    if (ctx.tvdbId) add({ action: "interactiveSearch", label: "Pick a version…", params: target });
+  }
   // The message tells the user to press "Retry import": the button is right there (the grab kept its download).
   if (ctx.grabId && /Retry import/.test(why)) add({ action: "retryImport", label: "Retry import", params: { grabId: ctx.grabId } });
   // A download with several files that don't sort themselves out: the whole download in the import dialog, every file
@@ -130,12 +137,17 @@ export function supersededBy(grabId: number): number | null {
 /** fixesFor, minus the grab actions that no longer apply (the grab moved on, or something newer replaced it). */
 export function liveFixesFor(why: string, ctx: FixContext = {}): Fix[] {
   const fixes = fixesFor(why, ctx);
-  if (!ctx.grabId || !fixes.some((f) => f.action === "keepAnyway" || f.action === "tryNext" || f.action === "retryImport")) return fixes;
+  const grabOnes = ["keepAnyway", "tryNext", "retryImport", "keepAsIs"];
+  if (!ctx.grabId || !fixes.some((f) => grabOnes.includes(f.action))) return fixes;
   const st = (db.prepare("SELECT state FROM grabs WHERE id = ?").get(ctx.grabId) as { state: string } | undefined)?.state;
   const stale = !st || !["failed", "needs-attention"].includes(st) || supersededBy(ctx.grabId) !== null;
-  // Retry import only works while the grab still waits for it (needs attention).
+  // Retry import and Keep as it is only work while the grab still waits for it (needs attention).
   return fixes.filter(
-    (f) => !((stale && (f.action === "keepAnyway" || f.action === "tryNext")) || (f.action === "retryImport" && st !== "needs-attention")),
+    (f) =>
+      !(
+        (stale && (f.action === "keepAnyway" || f.action === "tryNext")) ||
+        ((f.action === "retryImport" || f.action === "keepAsIs") && st !== "needs-attention")
+      ),
   );
 }
 

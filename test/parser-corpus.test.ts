@@ -1407,3 +1407,15 @@ test("R1: every season-ish form in an all-bracket title bracket gives unknown", 
     assert.deepEqual(r.absolute, [5], t);
   }
 });
+
+test("pack file names the parser can't read alone pin today's reading (unchanged; identify's inPack fallback reads them, 2026-11-08)", () => {
+  check([
+    // A number inside the show's title: the parser takes the shorter title and the number (the pack import cuts the
+    // grabbed show's title off instead; see test/pack-import-stalls.test.ts).
+    { name: "[HR] Taimadou Gakuen 35 Shiken Shoutai 01 [1080p][x265].mkv", title: "Taimadou Gakuen", group: "HR", absolute: [35] },
+    { name: "[HR] Taimadou Gakuen 35 Shiken Shoutai 12 [1080p][x265].mkv", title: "Taimadou Gakuen", group: "HR", absolute: [35] },
+    // No show name at all: the whole name is the title, no episode.
+    { name: "01 - Starting Potential.mkv", title: "01 - Starting Potential", group: null },
+    { name: "12 - I Wish To Evolve With You.mkv", title: "12 - I Wish To Evolve With You", group: null },
+  ]);
+});

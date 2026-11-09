@@ -981,7 +981,7 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   if (inThis.length === 1 && wanted.length === 1) plan.push({ item: inThis[0], episodeIds: wanted });
   else
     for (const it of inThis) {
-      const id = identify(path.posix.basename(it.path), ctx, { tvdbId: row.tvdb_id, expect: wanted });
+      const id = identify(path.posix.basename(it.path), ctx, { tvdbId: row.tvdb_id, expect: wanted, inPack: true });
       if (!id.resolution?.ok || id.resolution.confidence < minConf) continue;
       // Files in the download's extras folder ("NCED & NCOP", "Extras", …) are never regular episodes.
       if (inExtrasFolder(it.path.slice(folder.length + 1)) && id.resolution.episodes.some((e) => e.season > 0)) continue;
@@ -1019,10 +1019,11 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   }
   /**
    * Replace season: episodes that weren't swapped (new one failed its check, or isn't in the pack). `lost`: the import
-   * failed AND the old file couldn't be put back from the recycling bin, so it did NOT keep its old file.
+   * failed AND the old file couldn't be put back from the recycling bin, so it did NOT keep its old file. `notInPack`:
+   * the pack simply doesn't hold it (a part of a long season); `check`: the new file failed the language/quality check.
    */
-  const kept: { id: number; why: string; lost?: boolean }[] = replacing
-    ? wanted.filter((e) => !mapped.includes(e)).map((id) => ({ id, why: "not in the pack" }))
+  const kept: { id: number; why: string; lost?: boolean; notInPack?: boolean; check?: boolean }[] = replacing
+    ? wanted.filter((e) => !mapped.includes(e)).map((id) => ({ id, why: "not in the pack", notInPack: true }))
     : [];
 
   const prof = profileFor(row.tvdb_id);
@@ -1060,7 +1061,7 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
     learnFromVerify(parsed.group, learnKey, v.subs, v.audio);
     // Replace season: a new file that fails keeps that episode's old file; the rest of the pack goes ahead.
     if (!v.ok && !row.keep && replacing) {
-      for (const id of p.episodeIds) kept.push({ id, why: v.why });
+      for (const id of p.episodeIds) kept.push({ id, why: v.why, check: true });
       logDecision("info", {
         tvdbId: row.tvdb_id,
         title: series.title,
@@ -1177,23 +1178,29 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
       );
     if (replacing) {
       db.prepare("UPDATE grabs SET error = NULL WHERE id = ?").run(row.id);
+      // Episodes the pack simply doesn't hold (part 1 of a 60-episode season) went as planned: they keep their old
+      // file and need nothing from the user. Only the others make the grab wait for the user.
+      const absent = keptOld.filter((k) => k.notInPack);
+      const checked = keptOld.filter((k) => k.check);
+      const broke = keptOld.filter((k) => !k.notInPack && !k.check);
+      const needsYou = checked.length + broke.length + lost.length > 0;
       if (kept.length) {
         const parts = [
           keptOld.length ? `kept the old file for ${keptOld.map((k) => `${label(k.id)} (${k.why})`).join(", ")}` : "",
           lost.length ? `the old file of ${lost.map((k) => `${label(k.id)} couldn't be put back (${k.why})`).join(", ")}` : "",
         ].filter(Boolean);
-        logDecision("fail", {
+        logDecision(needsYou ? "fail" : "info", {
           tvdbId: row.tvdb_id,
           title: series.title,
           episodeIds: kept.map((k) => k.id),
           release: row.release,
-          why: `Replace season: ${parts.join("; ")}; needs a look`,
+          why: `Replace season: ${parts.join("; ")}${needsYou ? "; needs a look" : ""}`,
           detail: { grabId: row.id },
         });
       }
       const keptNow = new Set(kept.map((k) => k.id));
-      // Episodes that kept their old file may still need this download: it stays, and the grab waits in "needs
-      // attention" so Retry import can finish them once the cause is fixed.
+      // Episodes that kept their old file for a reason may still need this download: it stays, and the grab waits in
+      // "needs attention" for the user's choice (keep it as it is, another version, or Retry import).
       await finishImport(
         row,
         series,
@@ -1202,20 +1209,28 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
         verdicts,
         unpacked,
         deps,
-        kept.length === 0,
+        !needsYou,
       );
-      if (kept.length)
+      const n = (list: typeof kept, one: string, many: string) => `${list.length} episode${list.length === 1 ? one : many}`;
+      const whys = (list: typeof kept) => [...new Set(list.map((k) => k.why))].join("; ");
+      if (needsYou)
         setState(
           row.id,
           "needs-attention",
           `${replaceLabel}: ${[
-            keptOld.length
-              ? `${keptOld.length} episode${keptOld.length === 1 ? " kept its" : "s kept their"} old file (${[...new Set(keptOld.map((k) => k.why))].join("; ")})`
+            checked.length
+              ? `${n(checked, " kept its old file because the new file", "s kept their old file because the new files")} didn't pass the check (${whys(checked)})`
               : "",
+            broke.length ? `${n(broke, " kept its", "s kept their")} old file (${whys(broke)})` : "",
+            absent.length ? `${n(absent, " wasn't", "s weren't")} in the pack` : "",
             lostNote,
           ]
             .filter(Boolean)
-            .join("; ")}. The others were replaced. Fix the cause, then press Retry import`,
+            .join("; ")}. The others were replaced. ${
+            broke.length || lost.length
+              ? "Fix the cause, then press Retry import"
+              : "Your old files are fine: keep it as it is, or pick another version for those episodes"
+          }`,
         );
       return;
     }
@@ -1314,6 +1329,33 @@ async function finishImport(
   }
   // Confirmed import (files placed, the show refreshed): the download can go (or once seeding is done).
   if (cleanup) await deps.cleanup?.(row.id, "imported");
+}
+
+/**
+ * "Keep as it is": a Replace season that kept some old files (the new ones didn't pass the check) is done as it stands;
+ * every episode still has a good file in the library. Never while an old file is stuck in the recycling bin (that
+ * episode has no file in the library): that one still needs Retry import or a hand import.
+ */
+export async function keepAsIs(grabId: number, deps: Pick<PipelineDeps, "cleanup"> = realDeps) {
+  const row = db.prepare("SELECT * FROM grabs WHERE id = ?").get(grabId) as GrabRow | undefined;
+  const error = row?.error ?? "";
+  if (!row || row.state !== "needs-attention" || row.purpose !== "replace" || !/kept (?:their|its) old file/.test(error))
+    throw Object.assign(new Error("Only a season replace that kept some old files can be kept as it is"), { statusCode: 409 });
+  if (/couldn't be put back/.test(error))
+    throw Object.assign(new Error("An old file is still in the recycling bin, so not every episode has a file; press Retry import"), {
+      statusCode: 409,
+    });
+  if (!setState(row.id, "done", null, {}, ["needs-attention"]))
+    throw Object.assign(new Error("This download changed meanwhile; refresh and try again"), { statusCode: 409 });
+  logDecision("info", {
+    tvdbId: row.tvdb_id,
+    episodeIds: JSON.parse(row.episode_ids) as number[],
+    release: row.release,
+    why: `You kept the season as it is: the episodes ${row.release} didn't replace keep their old file`,
+    detail: { grabId: row.id },
+  });
+  // The download isn't needed any more: it goes by the usual clean-up rule (after seeding).
+  await deps.cleanup?.(row.id, "imported");
 }
 
 export function listGrabs(limit = 50, opts: { episodesOnly?: boolean } = {}) {

@@ -131,7 +131,7 @@ export function episodeFileOpts(tvdbId: number, wantedIds: number[]): FileMapOpt
   return {
     wantedIds,
     resolve: (name) => {
-      const id = identify(name, ctx, { tvdbId, expect: wantedIds });
+      const id = identify(name, ctx, { tvdbId, expect: wantedIds, inPack: true });
       return id.resolution?.ok && id.resolution.confidence >= minConf ? id.resolution.episodes.map((e) => e.id) : null;
     },
     keepCreditless: scopeFor(tvdbId).creditless,

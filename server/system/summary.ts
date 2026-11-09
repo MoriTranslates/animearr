@@ -67,6 +67,11 @@ export function plainReason(raw: string): string | null {
     ],
     [/replace stopped: no episode could be swapped/i, "none of the new files could replace the old ones; nothing in your library changed"],
     [
+      /(\d+) episodes? kept (?:their|its) old file because the new files? didn't pass the check \((.*)\)(?:; \d+ episodes? (?:weren't|wasn't) in the pack)?\. The others were replaced/i,
+      (m) =>
+        `${m[1] === "1" ? "1 episode" : `${m[1]} episodes`} kept the old file because the new ${m[1] === "1" ? "one" : "ones"} didn't pass the check (${plainReason(m[2]) ?? m[2]}); the others were replaced`,
+    ],
+    [
       /(\d+) episodes? kept (?:their|its) old file/i,
       (m) => `${m[1] === "1" ? "1 episode" : `${m[1]} episodes`} kept the old file, the others were replaced`,
     ],

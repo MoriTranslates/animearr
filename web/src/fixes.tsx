@@ -110,6 +110,8 @@ export function FixHost() {
             : void call("/autosearch", { tvdbId: p.tvdbId, episodeIds: p.episodeIds }, t("fix.searching"));
         case "keepAnyway":
           return void call(`/grabs/${p.grabId}/keep`, {}, t("fix.kept"));
+        case "keepAsIs":
+          return void call(`/grabs/${p.grabId}/keep-as-is`, {}, t("fix.keptAsIs"));
         case "tryNext":
           return void call(`/grabs/${p.grabId}/next`, {}, t("fix.next"));
         case "retryImport":

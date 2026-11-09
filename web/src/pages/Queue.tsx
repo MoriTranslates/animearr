@@ -223,7 +223,8 @@ function Downloading({ onHistory }: { onHistory: () => void }) {
             />
             <div className="row">
               <FixButtons fixes={g.fixes} />
-              {g.state === "needs-attention" && !g.fixes?.some((f) => f.action === "retryImport") && (
+              {/* A season replace that kept old files for a reason: retrying repeats the same check, so no extra Retry. */}
+              {g.state === "needs-attention" && !g.fixes?.some((f) => f.action === "retryImport" || f.action === "keepAsIs") && (
                 <button
                   className="small"
                   onClick={async () => {

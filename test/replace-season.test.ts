@@ -110,7 +110,8 @@ test("Replace season: verified episodes swap (old file → recycle bin), a faili
   const after = db.prepare("SELECT state, error FROM grabs WHERE id = ?").get(id) as { state: string; error: string | null };
   // Episodes kept their old file: the grab waits in "needs attention" (Retry import finishes them once fixed).
   assert.equal(after.state, "needs-attention", after.error ?? "");
-  assert.match(after.error ?? "", /2 episodes kept their old file/);
+  assert.match(after.error ?? "", /1 episode kept its old file because the new file didn't pass the check/);
+  assert.match(after.error ?? "", /1 episode wasn't in the pack/);
   // E01 swapped: the new file is in the library, the old one is in the recycle bin.
   const season = fs.readdirSync(path.join(LIB, "Absolute Duo", "Season 01"));
   assert.ok(season.includes("Absolute Duo - S01E01.mkv"), season.join(", "));
@@ -136,9 +137,19 @@ test("Replace season: verified episodes swap (old file → recycle bin), a faili
     (db.prepare("SELECT COUNT(*) n FROM decisions WHERE kind = 'import' AND why LIKE ?").get(like) as { n: number }).n;
   assert.equal(count("Imported S01E01 →%"), 1, "E01 imported once");
   assert.equal(count("Imported S01E02 →%"), 1, "E02 imported on the retry");
+  // Only E03 is left, and the pack doesn't hold it: nothing went wrong, so the grab is done (with a note in Activity).
   const retried = db.prepare("SELECT state, error FROM grabs WHERE id = ?").get(id) as { state: string; error: string | null };
-  assert.equal(retried.state, "needs-attention");
-  assert.match(retried.error ?? "", /1 episode kept its old file|1 episode kept their old file/);
+  assert.equal(retried.state, "done", retried.error ?? "");
+  assert.equal(retried.error, null);
+  const note = db
+    .prepare("SELECT kind, why FROM decisions WHERE why LIKE 'Replace season: kept the old file for S01E03%' ORDER BY id DESC")
+    .get() as {
+    kind: string;
+    why: string;
+  };
+  assert.equal(note.kind, "info");
+  assert.doesNotMatch(note.why, /needs a look/);
+  assert.equal(cleanups, 1, "nothing left to take from the download: it goes by the usual clean-up rule");
 });
 
 test("clean-up right after the outcome: an imported torrent goes once seeding is done; nothing when switched off", async () => {

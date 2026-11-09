@@ -432,7 +432,7 @@ export async function adoptFolder(
   let linked = 0;
   for (const r of recs()) {
     if (have.has(r.path)) continue;
-    const id = identify(path.posix.basename(r.path), ctx, { tvdbId: added.tvdbId });
+    const id = identify(path.posix.basename(r.path), ctx, { tvdbId: added.tvdbId, inPack: true });
     if (id.resolution?.ok && id.resolution.confidence >= minConf && !id.resolution.pack && id.resolution.episodes.length) {
       put.run(r.path, added.tvdbId, JSON.stringify(id.resolution.episodes.map((e) => e.id)), Date.now());
       linked++;

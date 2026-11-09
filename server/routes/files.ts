@@ -5,7 +5,7 @@ import { reevaluate } from "../grabs/downloads.js";
 import { cache, db } from "../system/db.js";
 import { logDecision } from "../system/activity.js";
 import { setMoviePrefs } from "../library/profiles.js";
-import { finishGrabByHand, grabDownloadPath, keepGrab, nextForGrab, removeGrab } from "../grabs/pipeline.js";
+import { finishGrabByHand, grabDownloadPath, keepAsIs, keepGrab, nextForGrab, removeGrab } from "../grabs/pipeline.js";
 import { retryImport, type Candidate } from "../grabs/pipelineState.js";
 import { grabHistory, queueView, removeSonarrQueueItem, sonarrQueueProblems } from "../grabs/queue.js";
 import { recentChecks, repairTick } from "../import/repair.js";
@@ -383,6 +383,12 @@ export function registerFilesRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>("/api/grabs/:id/keep", async (req) => {
     writable();
     keepGrab(id(req.params.id));
+    return { ok: true };
+  });
+  // A season replace that kept some old files: done as it stands (the old files stay).
+  app.post<{ Params: { id: string } }>("/api/grabs/:id/keep-as-is", async (req) => {
+    writable();
+    await keepAsIs(id(req.params.id));
     return { ok: true };
   });
   app.post<{ Params: { id: string } }>("/api/grabs/:id/next", async (req) => {
