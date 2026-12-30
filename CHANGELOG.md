@@ -15,6 +15,9 @@ All notable changes, newest first. The commit history has the crew's version of 
 - **The Sonarr/Radarr sync runs every few hours again.** With even one show added in AnimeArr itself, it looked freshly
   synced all the time and stopped running.
 - `.ogm` videos are recognised everywhere, also when posted as ".ogm.ogm", and their track languages are read.
+- **A bonus episode is never taken for the finale.** Where TVDB counts a recap in its running numbers, "Show - 25" was
+  read as the last episode although release groups number it differently. Such a number now needs the air date or you.
+- A later arc posted as "(S1)" ("Ao no Exorcist: Yosuga-hen (S1)") is no longer downloaded for season 1.
 - The "managed" job no longer says "(dry-run)" when downloads are real.
 
 ### Known limits

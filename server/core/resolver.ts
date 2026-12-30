@@ -162,6 +162,10 @@ export function resolveRelease(
   if (p.fullSeason && !p.episodes.length && !p.absolute.length) {
     const s = p.season ?? cand.impliedSeason;
     if (s === null) return fail([...why, "season pack without a season number"], "pack");
+    // A later arc posted as its own first season ("Ao no Exorcist: Yosuga-hen (S1)" is TVDB season 5): never season 1.
+    const later = [cand.impliedSeason, cand.entry?.season].find((x) => typeof x === "number" && x > 1);
+    if (p.season === 1 && later !== undefined)
+      return fail([...why, `the name says season 1, but its title is season ${later}: can't tell which it is`], "pack");
     const list = bySeason(s);
     if (!list.length) return fail([...why, `Sonarr has no season ${s}`], "pack");
     return {
@@ -295,12 +299,28 @@ export function resolveRelease(
   // ---- 4. bare number: per-entry (newest/implied season) vs absolute
   if (s === null && !readings.length) {
     const abs = numbers.map((n) => episodes.find((e) => e.absolute === n) ?? null);
+    // TVDB can count a special (a recap) in the absolute numbers; release groups usually don't, so every later number
+    // is one off ("Garo - 25" is a bonus episode, not the finale TVDB calls 25). Where the two counts differ, both are
+    // offered (the air date or the grab's episodes may settle it), and a number only TVDB's count reaches is a guess.
+    const regular = episodes.filter((e) => e.season > 0 && e.absolute !== null);
+    const held = new Set(regular.map((e) => e.absolute));
+    const counted = episodes.filter((e) => e.season === 0 && e.absolute !== null && !held.has(e.absolute)).map((e) => e.absolute!);
+    const plain = numbers.map((n) => regular.find((e) => e.absolute! - counted.filter((c) => c < e.absolute!).length === n) ?? null);
+    const differ = plain.some((e, i) => e?.id !== abs[i]?.id) && numbers.some((n) => counted.some((c) => c <= n));
+    const plainOk = differ && plain.every(Boolean);
     if (abs.every(Boolean))
       readings.push({
         eps: abs as LibEpisode[],
         method: "absolute",
-        certainty: 0.9,
-        why: `absolute episode ${numbers.join(",")} = ${labelOf(abs as LibEpisode[])}`,
+        certainty: differ && !plainOk ? 0.7 : 0.9,
+        why: `absolute episode ${numbers.join(",")} = ${labelOf(abs as LibEpisode[])}${differ ? " (TVDB's count, which includes a special)" : ""}`,
+      });
+    if (plainOk)
+      readings.push({
+        eps: plain as LibEpisode[],
+        method: "absolute-plain",
+        certainty: 0.89,
+        why: `episode ${numbers.join(",")} counted without specials = ${labelOf(plain as LibEpisode[])}`,
       });
     const sceneAbs = numbers.map((n) => episodes.find((e) => e.sceneAbsolute === n && e.season > 0) ?? null);
     // Newest season that has aired episodes: a new release of an airing show is almost always its newest entry.
