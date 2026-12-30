@@ -97,3 +97,30 @@ export function sidecarLang(file: string): string | null {
     );
   return m ? toLang(m[1]) : null;
 }
+
+// ---------------------------------------------------------------- tracks inside a file (ffprobe tags)
+
+const NAME_LANG: [RegExp, string][] = [
+  [/english|\beng\b/i, "en"],
+  [/espa[ñn]ol|spanish|latino/i, "es"],
+  [/portugu[eê]s|portuguese|brasil/i, "pt"],
+  [/fran[cç]ais|french/i, "fr"],
+  [/deutsch|german/i, "de"],
+  [/italiano|italian/i, "it"],
+  [/русский|russian/i, "ru"],
+  [/العربية|arabic/i, "ar"],
+  [/中文|简|繁|chinese/i, "zh"],
+  [/日本語|japanese/i, "ja"],
+];
+
+export type Tags = Record<string, string | undefined>;
+/** A tag by name, whatever its case: old .ogm files write "LANGUAGE", which ffprobe passes on as it is. */
+export const tag = (tags: Tags | undefined, name: string) => Object.entries(tags ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
+
+/** A track's language from its tags: a code ("eng"), a name in the language field ("English", "Deutsch"), or its title. */
+export function trackLang(tags: Tags | undefined): string | null {
+  const raw = (tag(tags, "language") ?? "").trim();
+  const byName = (t: string) => NAME_LANG.find(([re]) => re.test(t))?.[1];
+  const l = (raw.length > 3 && byName(raw)) || toLang(raw);
+  return (!l || l === "und" ? byName(tag(tags, "title") ?? "") : l) ?? l ?? null;
+}

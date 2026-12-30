@@ -14,7 +14,7 @@ import { applyOverrides } from "./trackOverrides.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { sidecarLang, toLang } from "../core/langs.js";
+import { sidecarLang, tag, trackLang } from "../core/langs.js";
 import { cache, db, dbState, setJob, tx } from "../system/db.js";
 import { keyOf, localPath } from "../system/paths.js";
 import { getSettings } from "../system/settings.js";
@@ -96,14 +96,14 @@ export function probeFile(
         try {
           const j = JSON.parse(stdout) as { streams?: RawStream[]; format?: { duration?: string; format_name?: string } };
           const lang = (s: RawStream) => {
-            const l = toLang(s.tags?.language ?? "");
+            const l = trackLang({ language: tag(s.tags, "language") });
             return l && l !== "und" ? l : null;
           };
           const base = (s: RawStream): Track => ({
             index: s.index,
             codec: s.codec_name ?? null,
             lang: lang(s),
-            title: s.tags?.title ?? null,
+            title: tag(s.tags, "title") ?? null,
             default: s.disposition?.default === 1,
             forced: s.disposition?.forced === 1,
           });

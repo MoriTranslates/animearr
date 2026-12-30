@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { sidecarLang, toLang } from "../core/langs.js";
+import { sidecarLang, tag, trackLang, type Tags } from "../core/langs.js";
 import { EN_GROUPS, type ParsedRelease } from "../core/parser.js";
 
 export interface ProbeResult {
@@ -29,19 +29,6 @@ export const PARTIAL_TRACK =
 /** Titles that say the track is full dialogue win over the partial patterns ("English (Full + Songs)"). */
 const FULL_TRACK = /\b(full|dialog(ue)?|complete)\b/i;
 
-const NAME_LANG: [RegExp, string][] = [
-  [/english|\beng\b/i, "en"],
-  [/espa[ñn]ol|spanish|latino/i, "es"],
-  [/portugu[eê]s|portuguese|brasil/i, "pt"],
-  [/fran[cç]ais|french/i, "fr"],
-  [/deutsch|german/i, "de"],
-  [/italiano|italian/i, "it"],
-  [/русский|russian/i, "ru"],
-  [/العربية|arabic/i, "ar"],
-  [/中文|简|繁|chinese/i, "zh"],
-  [/日本語|japanese/i, "ja"],
-];
-
 export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe"): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -60,8 +47,8 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
         if (err) return reject(new Error(`ffprobe failed: ${err.message.split("\n")[0]}`));
         try {
           const j = JSON.parse(stdout) as {
-            streams?: { codec_type: string; disposition?: { forced?: number }; tags?: { language?: string; title?: string } }[];
-            format?: { duration?: string; tags?: { title?: string } };
+            streams?: { codec_type: string; disposition?: { forced?: number }; tags?: Tags }[];
+            format?: { duration?: string; tags?: Tags };
           };
           const subs = new Set<string>();
           const forced = new Set<string>();
@@ -69,10 +56,9 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
           let untagged = 0;
           let untaggedFull = 0;
           for (const s of j.streams ?? []) {
-            let l = toLang(s.tags?.language ?? "");
-            if ((!l || l === "und") && s.tags?.title) l = NAME_LANG.find(([re]) => re.test(s.tags!.title!))?.[1] ?? l;
+            const l = trackLang(s.tags);
             if (s.codec_type === "subtitle") {
-              const title = s.tags?.title ?? "";
+              const title = tag(s.tags, "title") ?? "";
               const partial = s.disposition?.forced === 1 || (PARTIAL_TRACK.test(title) && !FULL_TRACK.test(title));
               if (!l || l === "und") {
                 untagged++;
@@ -100,7 +86,7 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
             sidecars,
             untagged,
             untaggedFull,
-            title: j.format?.tags?.title?.trim() || null,
+            title: tag(j.format?.tags, "title")?.trim() || null,
             forced: [...forced].filter((l) => !subs.has(l)),
           });
         } catch (e) {

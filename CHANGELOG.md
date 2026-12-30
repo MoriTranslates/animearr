@@ -14,7 +14,7 @@ All notable changes, newest first. The commit history has the crew's version of 
   is known for English subtitles. They were rejected and blocklisted one after another.
 - **The Sonarr/Radarr sync runs every few hours again.** With even one show added in AnimeArr itself, it looked freshly
   synced all the time and stopped running.
-- `.ogm` videos are recognised everywhere, also when posted as ".ogm.ogm".
+- `.ogm` videos are recognised everywhere, also when posted as ".ogm.ogm", and their track languages are read.
 - The "managed" job no longer says "(dry-run)" when downloads are real.
 
 ### Known limits

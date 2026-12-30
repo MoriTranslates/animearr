@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseRelease } from "../server/core/parser.js";
+import { trackLang } from "../server/core/langs.js";
 import { untaggedSubLang, type ProbeResult } from "../server/grabs/verify.js";
 
 const file = (p: Partial<ProbeResult> = {}): ProbeResult => ({
@@ -38,4 +39,15 @@ test("anything that leaves doubt keeps the strict check", () => {
   assert.equal(lang(HS, { audio: ["en"] }), null, "no Japanese audio");
   assert.equal(lang(HS, { audio: ["ja"] }), "en", "Japanese audio fits");
   assert.equal(lang("[Erai-raws] Show - 01 [1080p][Multiple Subtitle].mkv"), null, "Multi-Subs should be tagged");
+});
+
+test("track languages: codes, names in the language field, any letter case, then the title", () => {
+  // Real tags of an old .ogm ("Tenchi Muyou! - 03 [zx]"): rejected as "no language tag" on 2026-12-30.
+  assert.equal(trackLang({ LANGUAGE: "English" }), "en");
+  assert.equal(trackLang({ LANGUAGE: "Japanese" }), "ja");
+  assert.equal(trackLang({ LANGUAGE: "Deutsch" }), "de");
+  assert.equal(trackLang({ language: "eng", title: "Deutsch" }), "en", "the language field wins");
+  assert.equal(trackLang({ language: "und", title: "English (Full)" }), "en");
+  assert.equal(trackLang({ title: "Spanish" }), "es");
+  for (const none of [undefined, {}, { language: "und" }, { language: "" }]) assert.ok(["und", null, ""].includes(trackLang(none)));
 });
