@@ -68,9 +68,11 @@ export function creditlessOf(episodes: LibEpisode[]) {
 /**
  * A file inside a download's extras folder ("NCED & NCOP", "NC", "Extras", "Specials", "Menus", "Bonus", "Creditless"):
  * never a regular episode (a season-0 special in "Specials" still can be). `rel` is the path inside the download.
+ * So is a file whose own name numbers it as a special in brackets ("Show [SP06] Special Anime - 01").
  */
 export function inExtrasFolder(rel: string) {
-  const dirs = rel.split(/[\\/]/).slice(0, -1);
+  const dirs = rel.split(/[\\/]/);
+  if (/\[SP[ ._-]?\d{1,2}\]/i.test(dirs.pop() ?? "")) return true;
   return dirs.some(
     (d) =>
       /^(?:extras?|specials?|sps?|menus?|bonus(?:es)?|nc|creditless|featurettes?|cms?|pvs?|trailers?)$/i.test(d.trim()) ||

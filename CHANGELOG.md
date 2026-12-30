@@ -4,6 +4,19 @@ All notable changes, newest first. The commit history has the crew's version of 
 
 ## Unreleased
 
+### Fixed
+- **Season packs whose files leave out the show's name import by themselves** ("S02E01-Belial Gore", "Episode 01 - Play
+  Ball", "[Group] 01 - Title"). Scrambled Usenet names use the title stored inside the video.
+- **Downloads nobody could sort out are replaced by themselves.** When every file has a scrambled name with no title
+  inside, or the download turns out to be another season, AnimeArr blocklists it and grabs the next version. If a file
+  can't be read, or its name might still mean something, it waits for you as before.
+- **Files with one subtitle track that has no language tag** (old HorribleSubs releases) count as English when the group
+  is known for English subtitles. They were rejected and blocklisted one after another.
+- **The Sonarr/Radarr sync runs every few hours again.** With even one show added in AnimeArr itself, it looked freshly
+  synced all the time and stopped running.
+- `.ogm` videos are recognised everywhere, also when posted as ".ogm.ogm".
+- The "managed" job no longer says "(dry-run)" when downloads are real.
+
 ### Known limits
 - If Sonarr finishes a rename after AnimeArr stops waiting, AnimeArr's per-file notes stay with the old name until the
   next library rescan.

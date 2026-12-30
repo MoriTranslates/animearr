@@ -484,7 +484,7 @@ export interface FilePlan {
   reason: string;
 }
 
-const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm|wmv|mov)$/i;
+const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm|wmv|mov|ogm)$/i;
 const SUBTITLE = /\.(ass|ssa|srt|sup|vtt|idx|sub|smi)$/i;
 const ARCHIVE = /\.(rar|r\d\d|zip|7z|\d{3})$/i;
 

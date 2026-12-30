@@ -80,7 +80,7 @@ export const PRESETS: Record<string, Omit<FolderRule, "id">[]> = {
 
 const GB = 1024 ** 3;
 const NEW_MS = 14 * 86_400_000;
-const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm)$/i;
+const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm|ogm)$/i;
 
 type Client = "sabnzbd" | "qbittorrent";
 interface Grab {

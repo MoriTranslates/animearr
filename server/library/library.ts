@@ -19,7 +19,7 @@ import { langList } from "../core/langs.js";
 import { compactKey } from "../core/normalize.js";
 import { parseRelease } from "../core/parser.js";
 import { PLATFORM_MIN, type LearnedLang } from "../core/rank.js";
-import { cache, db, dbState, setJob, tx } from "../system/db.js";
+import { cache, db, dbState, getMeta, setJob, setMeta, tx } from "../system/db.js";
 import { animeListEntries, invalidateIndex } from "../metadata/metadata.js";
 import { detachedTmdbIds, detachedTvdbIds, markListRead, materializeAll, rematerializeSeries, type ArrApp } from "./native.js";
 import { isNativeSeriesId, NATIVE_BASE } from "./nativeIds.js";
@@ -65,6 +65,7 @@ async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
  * One sync at a time. A full sync (Rebuild cache) asked for while a plain one runs is queued behind it, not swallowed:
  * held removals are only applied by a full sync (review L2). Later callers share the queued run.
  */
+const SYNC_META = "library-sync";
 let runningFull = false;
 let queuedFull: Promise<SyncResult> | null = null;
 export function syncLibrary(full = false): Promise<SyncResult> {
@@ -103,6 +104,8 @@ async function doSync(full: boolean): Promise<SyncResult> {
         res.errors.push((e as Error).message);
       }
     }
+    // Only a sync without problems counts as done (a half answer isn't one); otherwise the next hourly check tries again.
+    if (!res.errors.length) setMeta(SYNC_META, { fetchedAt: Date.now() });
     if (!dbState.corrupt) backfillLearning();
     materializeAll(); // native shows (added in AnimeArr) next to Sonarr's
     invalidateIndex();
@@ -660,6 +663,10 @@ function combinedLangs(grp: string, src: string) {
   return { total, subs, audio, origin: rows.map((r) => (r.origin === "verify" ? "verified" : "in your library")).join(" + ") };
 }
 
-export function lastSync() {
-  return (cache.prepare("SELECT MAX(synced_at) AS at FROM series").get() as { at: number | null }).at;
+/**
+ * When the last whole Sonarr/Radarr sync finished. Not the newest series row: the file scan rebuilds AnimeArr's own
+ * shows with a fresh time every 30 minutes, which made the sync look recent forever (none ran 2026-11-04 to 12-29).
+ */
+export function lastSync(): number | null {
+  return getMeta(SYNC_META)?.fetchedAt ?? null;
 }

@@ -22,7 +22,7 @@ import path from "node:path";
 import { logDecision } from "../system/activity.js";
 import { CantLookUp, clientName, isTorrentClient, realClients, type ClientJob, type DownloadClients } from "../arr/clients.js";
 import { applySelection, batchLine, existingFiles, planBatch, readBatch, retryStart, type BatchInfo, type ExistingFile } from "./batch.js";
-import { identify } from "../core/identify.js";
+import { folderSeason, identify, looksLikeExtra } from "../core/identify.js";
 import { inExtrasFolder } from "../core/resolver.js";
 import { langList } from "../core/langs.js";
 import { parseRelease } from "../core/parser.js";
@@ -34,7 +34,7 @@ import { episodesFor, identifyContext, seriesByTvdb } from "../search/search.js"
 import { profileFor } from "../library/profiles.js";
 import { properMode } from "../search/propers.js";
 import { getSettings, isDryRun, underAllowedRoot } from "../system/settings.js";
-import { judge } from "./verify.js";
+import { judge, untaggedSubLang, type ProbeResult } from "./verify.js";
 import { cleanUnpacked, UNPACK_DIR } from "./extract.js";
 import { importMovie, movieFileOpts, movieNextForRow } from "../library/movies.js";
 import { scanFolder } from "../import/mediafiles.js";
@@ -56,6 +56,7 @@ import {
   sendingNow,
   setState,
   takeBackOut,
+  scrambledName,
   VIDEO,
   type Candidate,
   type GrabRequest,
@@ -860,6 +861,8 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   const wanted = JSON.parse(row.episode_ids) as number[];
   let unpacked: string | null = null;
   const fail = async (why: string, imported: boolean) => {
+    // Removed by you while its files were being read: the removal stands, no next release.
+    if (removedByYou(row.id)) return;
     if (unpacked) {
       try {
         cleanUnpacked(unpacked);
@@ -884,6 +887,7 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   };
   /** Problems that aren't the release's fault: no blocklist, no next candidate; the user can retry the import. */
   const attention = (why: string) => {
+    if (removedByYou(row.id)) return;
     setState(row.id, "needs-attention", why);
     logDecision("fail", {
       tvdbId: row.tvdb_id,
@@ -978,23 +982,108 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   const ctx = identifyContext();
   const minConf = getSettings().managed.minConfidence;
   const plan: { item: (typeof inThis)[number]; episodeIds: number[] }[] = [];
+  const probed = new Map<string, ProbeResult>();
+  /** Seasons of files that are clearly this show, but not the episodes this download was grabbed for. */
+  const elsewhere: number[] = [];
+  /** Files nobody could name: a scrambled name, read fine, with no title inside. */
+  let nameless = 0;
+  /** Files that might still mean something to the user (a readable name, or one that couldn't be read). */
+  let unclear = listed.filter((x) => {
+    const rel = x.path.startsWith(`${folder}/`) ? x.path.slice(folder.length + 1) : "";
+    const video = /\.(?:mkv|mp4|avi|m4v|ts|m2ts|webm|ogm|wmv|mov)$/i.test(rel) && !inThis.some((y) => y.path === x.path);
+    return (
+      !single &&
+      video &&
+      !/\bsample\b/i.test(rel) &&
+      !inExtrasFolder(rel) &&
+      !looksLikeExtra(rel) &&
+      !parseRelease(path.posix.basename(rel)).creditless
+    );
+  }).length;
   if (inThis.length === 1 && wanted.length === 1) plan.push({ item: inThis[0], episodeIds: wanted });
   else
     for (const it of inThis) {
-      const id = identify(path.posix.basename(it.path), ctx, {
+      const where = {
         tvdbId: row.tvdb_id,
         expect: wanted,
         inPack: true,
         packDir: path.posix.dirname(it.path.slice(folder.length + 1)),
-      });
-      if (!id.resolution?.ok || id.resolution.confidence < minConf) continue;
+      };
+      const id0 = identify(path.posix.basename(it.path), ctx, where);
+      let id = id0;
+      const rel = it.path.slice((unpackRel ?? `${folder}/`).length);
+      const extra = inExtrasFolder(rel);
+      const dirSeason = folderSeason(path.posix.dirname(rel));
+      // A name that says nothing (Usenet posts are often scrambled): the title stored inside the file, when that names
+      // the show and SxxEyy. Never for a name that says what it is: an extra, an opening, its own SxxEyy, a known show.
+      const says = extra || looksLikeExtra(rel) || !!id0.parsed.creditless || id0.parsed.season !== null || !!id0.candidate;
+      if (!id.resolution?.ok && !says) {
+        const local = deps.localPath(it.path);
+        let probe: ProbeResult | null = null;
+        try {
+          probe = local ? await deps.probe(local) : null;
+        } catch {
+          // Unreadable here: the file just stays unmapped, and one that is mapped is probed again by the check below.
+        }
+        if (local && probe) probed.set(local, probe);
+        const inner = probe?.title ? identify(probe.title, ctx, { tvdbId: row.tvdb_id, expect: wanted }) : null;
+        const fits = inner?.resolution?.ok && inner.resolution.episodes.every((e) => dirSeason === null || e.season === dirSeason);
+        if (inner && fits && inner.parsed.season !== null && inner.parsed.episodes.length && !inner.parsed.creditless) id = inner;
+      }
+      if (!id.resolution?.ok || id.resolution.confidence < minConf) {
+        const read = probed.get(deps.localPath(it.path) ?? "");
+        if (!rel.includes("/") && scrambledName(rel) && read && !read.title?.trim()) nameless++;
+        else if (!extra && !looksLikeExtra(rel) && !id.parsed.creditless) unclear++;
+        continue;
+      }
       // Files in the download's extras folder ("NCED & NCOP", "Extras", …) are never regular episodes.
-      if (inExtrasFolder(it.path.slice(folder.length + 1)) && id.resolution.episodes.some((e) => e.season > 0)) continue;
+      if (extra && id.resolution.episodes.some((e) => e.season > 0)) continue;
       const ids = id.resolution.episodes.map((e) => e.id).filter((x) => wanted.includes(x));
       if (ids.length) plan.push({ item: it, episodeIds: ids });
+      else {
+        const seasons = [...new Set(id.resolution.episodes.map((e) => e.season))].filter((s) => s > 0);
+        elsewhere.push(...seasons);
+        // Only a season the file itself names is certain: SxxEyy, its folder, or a sequel's own title. A bare number
+        // ("Show - 13") may count differently, a special says nothing about the rest, and an inner title can be stale.
+        const c = id0.candidate;
+        const named = [id0.parsed.season, dirSeason, c?.impliedSeason, c?.entry?.season].filter((s) => typeof s === "number");
+        const sure = id === id0 && seasons.length > 0 && seasons.every((s) => named.includes(s) && (s > 1 || id0.parsed.season === s));
+        if (!sure) unclear++;
+      }
     }
+  // One episode was grabbed ("Dominion.S01E02") and the download holds others too, under a name the show isn't known by
+  // ("airtv-dominion.s01e02"): the one file with exactly the release's own SxxEyy is it.
+  if (!plan.length && !elsewhere.length && wanted.length === 1) {
+    const rel = parseRelease(row.release);
+    const words = (s: string) =>
+      s
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length >= 4);
+    const show = new Set([...words(rel.title), ...words(series.title)]);
+    const same = inThis.filter((it) => {
+      const p = parseRelease(path.posix.basename(it.path));
+      const inside = it.path.slice(folder.length + 1);
+      if (inExtrasFolder(inside) || looksLikeExtra(inside) || p.creditless || !words(p.title).some((w) => show.has(w))) return false;
+      return rel.season !== null && rel.episodes.length === 1 && p.season === rel.season && p.episodes.join() === rel.episodes.join();
+    });
+    if (same.length === 1) plan.push({ item: same[0], episodeIds: wanted });
+  }
   const mapped = plan.flatMap((p) => p.episodeIds);
-  if (!plan.length) return attention("couldn't tell which file is which episode");
+  if (!plan.length) {
+    const other = [...new Set(elsewhere)].sort((a, b) => a - b);
+    const asked = [...new Set(episodesFor(row.tvdb_id).flatMap((e) => (wanted.includes(e.id) ? [e.season] : [])))];
+    // Nothing you could sort out by hand either: drop it and take the next version. After "Keep anyway", or with any
+    // doubt about a file, it waits for you instead.
+    const drop = !unclear && !row.keep;
+    if (other.length && asked.length && !other.some((s) => asked.includes(s))) {
+      const why = `this download is season ${other.join(", ")}, not the season ${asked.join(", ")} it was grabbed for. Nothing in your library changed`;
+      return drop && !nameless ? fail(why, false) : attention(`${why}; remove it and pick another version`);
+    }
+    if (drop && nameless === inThis.length)
+      return fail("every file has a scrambled name and nothing inside says which episode it is", false);
+    return attention("couldn't tell which file is which episode");
+  }
   const dup = mapped.find((e, i) => mapped.indexOf(e) !== i);
   if (dup !== undefined) {
     // Say which episode, and whether a creditless opening/ending is one of them; the fix opens the whole download.
@@ -1061,9 +1150,13 @@ export async function importAndVerify(row: GrabRow, clientPath: string, deps: Pi
   for (const p of plan) {
     const local = deps.localPath(p.item.path);
     if (!local) continue;
-    const probe = await deps.probe(local);
-    const v = strictUpgrade(judge(probe, prof, expectedMin, burned));
-    learnFromVerify(parsed.group, learnKey, v.subs, v.audio);
+    const probe = probed.get(local) ?? (await deps.probe(local));
+    const assumed = untaggedSubLang(probe, parsed, prof.subLangs);
+    const v = strictUpgrade(judge(assumed ? { ...probe, subs: [assumed], untagged: 0 } : probe, prof, expectedMin, burned));
+    if (assumed && v.ok)
+      v.why = `one subtitle track without a language tag, counted as English because ${parsed.group} releases have English subtitles`;
+    // Only what the file itself says is learned, never the assumption.
+    if (!assumed) learnFromVerify(parsed.group, learnKey, v.subs, v.audio);
     // Replace season: a new file that fails keeps that episode's old file; the rest of the pack goes ahead.
     if (!v.ok && !row.keep && replacing) {
       for (const id of p.episodeIds) kept.push({ id, why: v.why, check: true });

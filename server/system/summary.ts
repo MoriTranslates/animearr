@@ -98,6 +98,10 @@ export function plainReason(raw: string): string | null {
       /two files in this download look like (episode \d+|the same episode)( \(one is a creditless (?:opening|ending)\))?/i,
       (m) => `two files in this download look like ${m[1]}${m[2] ?? ""}; review the files to import`,
     ],
+    [
+      /this download is season ([\d, ]+), not the season ([\d, ]+) it was grabbed for/i,
+      (m) => `this download is season ${m[1]}, not season ${m[2]}; your library wasn't changed`,
+    ],
     [/two files look like the same episode/i, "two files look like the same episode"],
     [/couldn't tell which (?:file is which )?episode|couldn't map the episode/i, "AnimeArr couldn't tell which episode it is"],
     [

@@ -16,7 +16,7 @@ export interface FileInfo {
   size: number;
 }
 
-const VIDEO_EXT = "mkv|mp4|avi|m4v|ts|webm|mov|wmv|flv|mpg|mpeg";
+const VIDEO_EXT = "mkv|mp4|avi|m4v|ts|webm|mov|wmv|flv|mpg|mpeg|ogm";
 const VIDEO = new RegExp(`\\.(${VIDEO_EXT})$`, "i");
 /** A video extension followed by something else: harmless sidecar and partial-download endings are fine. */
 const DOUBLE = new RegExp(`\\.(${VIDEO_EXT})\\.([a-z0-9!_-]{1,8})$`, "i");
@@ -69,7 +69,9 @@ export function inspectFiles(files: FileInfo[], opts: { extensions?: string[]; r
     const ext = /\.([^.\\/]+)$/.exec(n)?.[1]?.toLowerCase() ?? "";
     if (bad.has(ext)) return `contained ${n}`;
     const dbl = DOUBLE.exec(n);
-    if (dbl && !HARMLESS_AFTER_VIDEO.has(dbl[2].toLowerCase())) return `contained ${n} (a video name with a second extension)`;
+    // The same video extension twice ("Show 03.ogm.ogm") is a posting slip: the file still opens as that video.
+    if (dbl && dbl[1].toLowerCase() !== dbl[2].toLowerCase() && !HARMLESS_AFTER_VIDEO.has(dbl[2].toLowerCase()))
+      return `contained ${n} (a video name with a second extension)`;
   }
   const floor = minVideoBytes(opts.runtimeMin);
   for (const f of files) {

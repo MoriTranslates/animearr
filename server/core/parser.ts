@@ -255,7 +255,7 @@ const AUDIO_LANG: [string, RegExp][] = [
 
 // ---------------------------------------------------------------- helpers
 
-const EXT = /\.(mkv|mp4|avi|m4v|ts|wmv|webm|nzb|torrent)$/i;
+const EXT = /\.(mkv|mp4|avi|m4v|ts|wmv|webm|ogm|nzb|torrent)$/i;
 const isYear = (n: number) => n >= 1950 && n <= 2049;
 const RES_RE = /\b(?:(\d{3,4})x(\d{3,4})|(2160|1080|720|576|540|480|360)[pi])\b|\b4K\b|\bUHD\b/i;
 const CRC_RE = /[\[(]([A-F0-9]{8})[\])]/i;

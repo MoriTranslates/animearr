@@ -747,7 +747,7 @@ export async function managedTick(now = Date.now()) {
       .all(now) as unknown as StateRow[];
     for (const st of due) await decideSafely(st, now);
     const backlog = await backlogPass(now);
-    const detail = `${listManaged().length} managed shows; ${due.length} episode searches this round${backlog ? ` + ${backlog} missing-episode searches` : ""}${isDryRun(null) ? " (dry-run)" : ""}`;
+    const detail = `${listManaged().length} managed shows; ${due.length} episode searches this round${backlog ? ` + ${backlog} missing-episode searches` : ""}${getSettings().managed.dryRun ? " (dry-run)" : ""}`;
     // Some indexer missing on a few searches is a warning (those episodes back off), not a failed job; "error" only
     // when a search got no answer from any indexer.
     setJob(

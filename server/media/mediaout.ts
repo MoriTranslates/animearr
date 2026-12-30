@@ -32,7 +32,7 @@ import { safeFetch } from "../system/safeFetch.js";
 
 export const MARKER = "Written by AnimeArr";
 const NOTE = `${MARKER}. Delete this line to keep your own edits; AnimeArr then leaves the file alone.`;
-const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm)$/i;
+const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm|ogm)$/i;
 const THUMB_EXTS = ["jpg", "jpeg", "png", "webp", "tbn"];
 /** A file this young may still be downloading or being imported: no frame is read from it. */
 const SETTLE_MS = 10 * 60_000;

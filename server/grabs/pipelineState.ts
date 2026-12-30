@@ -251,7 +251,14 @@ export function blocklist(row: GrabRow, reason: string) {
   );
 }
 
-export const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm)$/i;
+/**
+ * A file name that is only a random code ("e7e0a4d78cec7b8f39ea.mkv", also behind "abc.xyz."), as Usenet
+ * posts often have. Only long hex codes count: any other odd name might still mean something to the user.
+ */
+export const scrambledName = (file: string) =>
+  /^(?:abc\.xyz\.)?(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{16,}(?:\.[a-z0-9]{2,4})?$/i.test(file);
+
+export const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm|ogm)$/i;
 
 /** *arr mediaInfo runTime ("23:40" or "1:58:12") → seconds. */
 export function runTimeSec(rt: string | null | undefined): number | null {

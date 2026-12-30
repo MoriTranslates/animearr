@@ -853,7 +853,7 @@ export function materializeMovie(n: NativeMovieRow, now = Date.now()) {
       const dir = mappedPath(base);
       const v = fs
         .readdirSync(dir)
-        .filter((f) => /\.(mkv|mp4|m4v|avi|ts|webm)$/i.test(f) && !f.endsWith(".animearr-part"))
+        .filter((f) => /\.(mkv|mp4|m4v|avi|ts|webm|ogm)$/i.test(f) && !f.endsWith(".animearr-part"))
         .map((f) => ({ f, size: fs.statSync(path.join(dir, f)).size }))
         .sort((a, b) => b.size - a.size)[0];
       if (v)

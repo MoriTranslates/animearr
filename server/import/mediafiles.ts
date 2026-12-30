@@ -21,7 +21,7 @@ import { getSettings } from "../system/settings.js";
 import { libraryUnknownReason } from "../library/native.js";
 import { PARTIAL_TRACK } from "../grabs/verify.js";
 
-export const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm|wmv|mov)$/i;
+export const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm|wmv|mov|ogm)$/i;
 const SIDECAR = /\.(ass|ssa|srt|sup|sub|vtt)$/i;
 
 export interface Track {

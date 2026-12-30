@@ -50,6 +50,17 @@ export function folderSeason(dir: string | undefined): number | null {
   return null;
 }
 
+const EXTRA_WORD =
+  /\b(?:ovas?|oads?|ovd|recap|preview|commentary|trailer|teaser|movie|film|specials?|sp|pv|cm|menu|bonus|extras?|omake|interview|season \d+)\b/i;
+const EXTRA_DIR = /^(?:ova|oad|movie|film|special|sp\d*$|extra|bonus|preview|trailer|recap|omake|menu|nc|creditless)/i;
+
+/** A file that says it isn't a regular episode ("03 Preview", "OVA/Episode 01"). `rel` is the path inside the download. */
+export function looksLikeExtra(rel: string): boolean {
+  const dirs = rel.split(/[\\/]/);
+  const file = dirs.pop() ?? "";
+  return EXTRA_WORD.test(file.replace(/[._]+/g, " ")) || dirs.some((d) => EXTRA_DIR.test(d.trim()));
+}
+
 export function identify(
   name: string,
   ctx: IdentifyContext,
@@ -117,7 +128,8 @@ export function identify(
   // A file inside a download already grabbed (or picked) for this show (`inPack`): pack files often name the show in a
   // way the parser can't read alone. "Taimadou Gakuen 35 Shiken Shoutai 01" (a number in the title: the parser takes
   // "Taimadou Gakuen", absolute 35) → the show's own title is cut off the name and the rest read for the episode.
-  // "01 - Starting Potential" (no show name at all) → episode 1, only when the grab's episodes are known (`expect`).
+  // "01 - Starting Potential", "[Group] 01 - Title", "Episode 01 - Title" and "S02E01 - Title" (no show name at all) →
+  // that episode, only when the grab's episodes are known (`expect`).
   // Never for search results or RSS: there a name without the show's title must not match. The episode must be one the
   // grab is for, never a creditless opening/ending, and in a season folder ("Season 2/01 - x.mkv") of that season: a
   // multi-season pack's "01" is not season 1's episode 1.
@@ -133,13 +145,43 @@ export function identify(
             ? `${r.label} isn't in season ${dirSeason}, the season its folder names`
             : null;
     const stripped = titles.map((t) => [t, withoutTitle(name, t)] as const).find(([, rest]) => rest !== null);
-    const bare = /^(\d{1,3})(?:v\d)?(?=$|[\s._-])/.exec(name.replace(/\.[a-z0-9]{2,4}$/i, ""));
+    const stem = name.replace(/\.[a-z0-9]{2,4}$/i, "");
+    // "07.5" (a recap), "01 & 02" and names that call themselves an extra are left for the user.
+    const plain = (end: number) =>
+      !/^(?:\.\d(?!\d)|\s*[&+,]\s*(?:e|ep|episode)?\s*\d)/i.test(stem.slice(end)) && !looksLikeExtra(`${opts.packDir ?? "."}/${stem}`);
+    const bareM = /^((?:\s*\[[^\]]*\])*)\s*(\d{1,3})(?:v\d)?(?=$|[\s._-])/.exec(stem);
+    // After a group tag the number must be set apart ("[G] 01 - Title"): "[G] 5 Centimeters" is a title.
+    const tagged = !!bareM?.[1];
+    const bare = bareM && plain(bareM[0].length) && (!tagged || /^\s*(?:$|[-[(])/.test(stem.slice(bareM[0].length))) ? bareM[2] : null;
+    // The parser found the number itself and no title around it. An "OVA 01" or "PV 01" is not regular episode 1, and the
+    // number must stand on its own at the start: a scrambled name ("e7e0a4d78cec...") is not episode 7.
+    const untitledM = original.title
+      ? null
+      : /^(?:\s*\[[^\]]*\])*\s*(?:s\d{1,2}[\s._-]*e\d{1,3}(?:-?e\d{1,3})*|(?:episode|ep|e)[\s._-]*\d{1,3})(?:v\d)?(?=$|[\s._-])/i.exec(
+          stem,
+        );
+    const untitled =
+      !!untitledM &&
+      plain(untitledM[0].length) &&
+      ((original.season !== null && original.episodes.length > 0) || (original.absolute.length === 1 && !original.special));
+    // Without the show's name nothing says whether "13" counts from season 1: it must be the season's own number.
+    const checkNumber = (n: number) => (r: Resolution) =>
+      check(r) ??
+      (r.episodes.length === 1 && r.episodes[0].episode === n ? null : `${n} may count from the first season (${r.label}): can't tell`);
     if (stripped) {
       const alt = parseRelease(`Title${stripped[1]}`);
       if (!alt.creditless) retry({ ...alt, title: stripped[0], altTitles: [] }, check);
+    } else if (untitled && opts.expect?.length && titles.length) {
+      retry(
+        { ...original, title: ctx.index.library(opts.tvdbId)?.title ?? titles[0], altTitles: [] },
+        original.season === null ? checkNumber(original.absolute[0]) : check,
+      );
     } else if (bare && opts.expect?.length && titles.length && !original.episodes.length && !original.absolute.length) {
-      const alt = parseRelease(`Title - ${bare[1]}`);
-      retry({ ...alt, title: ctx.index.library(opts.tvdbId)?.title ?? titles[0], altTitles: [] }, check);
+      const alt = parseRelease(`Title - ${bare}`);
+      retry(
+        { ...alt, title: ctx.index.library(opts.tvdbId)?.title ?? titles[0], altTitles: [] },
+        tagged ? checkNumber(Number(bare)) : check,
+      );
     }
   }
   const others = cands

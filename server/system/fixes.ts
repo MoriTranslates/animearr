@@ -78,7 +78,10 @@ export function fixesFor(why: string, ctx: FixContext = {}): Fix[] {
     )
   )
     add({ action: "pickEpisode", label: "Pick episode…", params: { ...target, grabId: ctx.grabId ?? null } });
-  if ((ctx.kind === "verify-fail" || /failed verification/i.test(why)) && /sub|English|dialogue|audio|dub/i.test(why)) {
+  if (
+    (ctx.kind === "verify-fail" || /failed verification/i.test(why)) &&
+    /sub|English|dialogue|audio|dub|scrambled name|it was grabbed for/i.test(why)
+  ) {
     add({ action: "regrab", label: "Download again", params: target });
     // Already imported (checked after the import): there's nothing left to keep; the file stays until a better one.
     if (ctx.grabId && !/already imported/i.test(why)) add({ action: "keepAnyway", label: "Keep anyway", params: { grabId: ctx.grabId } });
@@ -90,8 +93,9 @@ export function fixesFor(why: string, ctx: FixContext = {}): Fix[] {
   }
   if (/importer is paused|real (?:movie )?imports by AnimeArr's importer are switched off|aren't switched on yet/i.test(why))
     add({ action: "resumeImports", label: "Resume imports", params: { movies: !!ctx.movieId || /\bmovie/i.test(why) } });
-  // Replace season stopped (the download was one episode, or nothing could be swapped): another version, or pick one.
-  if (ctx.grabId && /replace stopped/i.test(why)) {
+  // Replace season stopped (the download was one episode, or nothing could be swapped), or the download turned out to be
+  // another season: another version, or pick one.
+  if (ctx.grabId && /replace stopped|not the season [\d, ]+ it was grabbed for/i.test(why)) {
     add({ action: "tryNext", label: "Try another version", params: { grabId: ctx.grabId } });
     if (ctx.tvdbId) add({ action: "interactiveSearch", label: "Pick a version…", params: target });
   }

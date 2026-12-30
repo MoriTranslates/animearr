@@ -50,7 +50,7 @@ export async function recycleSetting(get = sonarrBin, now = Date.now(), fresh = 
 }
 export const resetRecycleCache = () => void (cached = null);
 
-const MEDIA = /\.(mkv|mp4|avi|m4v|ts|webm|ass|srt|ssa|sup)$/i;
+const MEDIA = /\.(mkv|mp4|avi|m4v|ts|webm|ogm|ass|srt|ssa|sup)$/i;
 
 async function walk(root: string, rel: string, depth: number, out: { rel: string; size: number; mtime: number }[]) {
   let entries: import("node:fs").Dirent[];

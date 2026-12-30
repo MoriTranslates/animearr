@@ -45,7 +45,7 @@ import { fileForMovie, movieSubtitles } from "../core/movieTitle.js";
 import { seriesForMovie } from "../library/franchise.js";
 import { applyFileDate, tidyAfterMove } from "./tidy.js";
 
-const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm)$/i;
+const VIDEO = /\.(mkv|mp4|m4v|avi|ts|webm|ogm)$/i;
 const MAX_NAME_BYTES = 250;
 const PART = ".animearr-part";
 

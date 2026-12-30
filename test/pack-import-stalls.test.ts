@@ -23,6 +23,7 @@ process.env.ANIMEARR_NO_LOCK = "1";
 const { cache, db } = await import("../server/system/db.js");
 const { patchSettings } = await import("../server/system/settings.js");
 const { importAndVerify, keepAsIs } = await import("../server/grabs/pipeline.js");
+const { scrambledName } = await import("../server/grabs/pipelineState.js");
 const { identify, withoutTitle, folderSeason } = await import("../server/core/identify.js");
 const { identifyContext } = await import("../server/search/search.js");
 const { fixesFor, liveFixesFor } = await import("../server/system/fixes.js");
@@ -42,6 +43,7 @@ const TAIMA = 900101;
 const ANGE = 900102;
 const DUO = 900103;
 const WORM = 900104;
+const NONAME = 900105;
 const TAIMA_PACK = "[HR] Taimadou Gakuen 35 Shiken Shoutai S01 (BD Batch) [1080p][HEVC][x265][10bit] HR-SR";
 const taimaFile = (n: number) => `[HR] Taimadou Gakuen 35 Shiken Shoutai ${pad(n)} [1080p][x265].mkv`;
 const ANGE_PACK = "[DmonHiro] Ange Vierge S01 (BD, 720p)";
@@ -95,6 +97,7 @@ patchSettings((s) => ({
 addShow(81, TAIMA, "Taimadou Gakuen 35 Shiken Shoutai", 12);
 addShow(82, ANGE, "Ange Vierge", 12);
 addShow(83, DUO, "Absolute Duo", 3, [1, 2, 3]);
+addShow(85, NONAME, "Harbor Lights", 12);
 addShow(84, WORM, "Ascendance of a Bookworm", 10, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
 const local = (p: string) => p.replace("/data", DL).replace("/media/Anime", LIB);
@@ -437,4 +440,307 @@ test("mixed: some not in the pack and some failing the check: the check is the r
     "11 episodes kept the old file because the new ones didn't pass the check (subtitles ja only); the others were replaced.",
   );
   assert.ok(fixesFor(why, { grabId: 1, tvdbId: DUO }).some((f) => f.action === "keepAsIs"));
+});
+
+// ---- E: real downloads stuck on the user's server (2026-12-29): names without the show, scrambled names, wrong season
+
+const FULL = Array.from({ length: 12 }, (_, i) => i + 1);
+const epOf = (name: string, expect = FULL, packDir = ".") => {
+  const r = identify(name, identifyContext(), { tvdbId: NONAME, expect: ids(85, expect), inPack: true, packDir });
+  return r.resolution?.ok && r.resolution.confidence >= 80 ? r.resolution.episodes.map((e) => e.id - 85_000) : null;
+};
+
+test("E: files that leave out the show's name map by their own episode number, only inside a grabbed pack", () => {
+  for (const [name, want] of [
+    ["S01E01-Sword [FC3BF1B1].mkv", [1]],
+    ["S01E04-No. 29 [C46C7C38].mkv", [4]],
+    ["[Prof] S01E03 - Ah! I Offer These Feelings.mkv", [3]],
+    ["S01E09.Zero.Hour.1080p.BluRay.10bit.EAC3.5.1.x265-iVy.mkv", [9]],
+    ["S01E01-E02 - Double.mkv", [1, 2]],
+    ["Episode 05 - Tryouts.mkv", [5]],
+    ["[WBDP] 11 - Lost Genesis [BD][1080p-FLAC][HEVC] [F460C70A].mkv", [11]],
+  ] as const) {
+    assert.deepEqual(epOf(name), want, name);
+    const search = identify(name, identifyContext(), { tvdbId: NONAME, expect: ids(85, FULL) });
+    assert.equal(search.resolution?.ok ?? false, false, `never outside a pack: ${name}`);
+  }
+});
+
+test("E: scrambled names, extras, other seasons and episodes the grab isn't for stay unmapped", () => {
+  for (const name of [
+    "e7e0a4d78cec7b8f" + "39ea55dca1036fd9.mkv", // real: was read as "episode 7"
+    "3743061a9093f7f4" + "a75f45751d777121.mkv",
+    "4fe2c4a35329ddef" + "2c3b3345db4f4118.mkv",
+    "e02aaaaaaaaaaaaa" + "aaaaaaaaaaaaaaaa.mkv",
+    "OVA 01 - Beach.mkv",
+    "PV 01.mkv",
+    "SP 01 - Extra.mkv",
+    "NCOP 01.mkv",
+    "S01OP-Everybody.mkv",
+    "[WBDP] ED [BD].mkv",
+    "Movie 01 - Film.mkv",
+    "S02E01-Next Season.mkv",
+    "S00E01-Special.mkv",
+    "Episode 13 - Past The End.mkv",
+  ])
+    assert.equal(epOf(name), null, name);
+  assert.equal(epOf("S01E05-x.mkv", [1, 2]), null, "not one of the grabbed episodes");
+  assert.equal(epOf("Episode 01 - x.mkv", FULL, "S2 - Other"), null, "a season 2 folder");
+});
+
+async function run(
+  release: string,
+  files: string[],
+  eps: number[],
+  probeFor: (p: string) => object = () => ENG,
+  setup: (id: number) => void = () => undefined,
+) {
+  const folder = `/data/completed/animearr/${release}`;
+  for (const f of files) big(path.join(local(folder), f));
+  const id = addGrab(85, NONAME, eps, release);
+  setup(id);
+  await importAndVerify(
+    grab(id),
+    folder,
+    deps((p) => probeFor(p) as Probe, { cleanups: 0 }),
+  );
+  return grab(id);
+}
+const season1 = () => {
+  const dir = path.join(LIB, "Harbor Lights", "Season 01");
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+};
+
+const blocked = (release: string) => !!db.prepare("SELECT 1 FROM blocklist WHERE release = ?").get(release);
+
+test("E: a pack of another season is dropped with that reason and changes nothing", async () => {
+  cache
+    .prepare(
+      "INSERT INTO episodes (id, series_id, season, episode, absolute, title, monitored, has_file, runtime) VALUES (85901, 85, 3, 1, 13, 'x', 1, 0, 24), (85902, 85, 3, 2, 14, 'y', 1, 0, 24)",
+    )
+    .run();
+  const files = ["Harbor Lights S03E01.mkv", "Harbor Lights S03E02.mkv"];
+  const dropped = await run("[Techmod] Harbor Lights S01", files, FULL);
+  assert.equal(dropped.state, "failed");
+  assert.match(dropped.error ?? "", /this download is season 3, not the season 1 it was grabbed for/);
+  assert.ok(blocked("[Techmod] Harbor Lights S01"));
+
+  // Any doubt about a file, or "Keep anyway": it waits for the user.
+  const mixed = await run("[Mixed] Harbor Lights S01", [...files, "Something Readable.mkv"], FULL);
+  assert.equal(mixed.state, "needs-attention");
+  assert.ok(!blocked("[Mixed] Harbor Lights S01"));
+  const g = await run("[Kept] Harbor Lights S01", files, FULL, undefined, (id) =>
+    db.prepare("UPDATE grabs SET keep = 1 WHERE id = ?").run(id),
+  );
+  assert.equal(g.state, "needs-attention");
+  assert.ok(!blocked("[Kept] Harbor Lights S01"));
+  assert.match(g.error ?? "", /this download is season 3, not the season 1 it was grabbed for/);
+  assert.match(attentionSummary(g.error!) ?? "", /season 3, not season 1/);
+  const buttons = fixesFor(g.error!, { grabId: g.id, tvdbId: NONAME }).map((f) => f.action);
+  assert.deepEqual(buttons, ["tryNext", "interactiveSearch"]);
+  assert.deepEqual(season1(), []);
+});
+
+const HASHES = ["e7e0a4d78cec7b8f" + "39ea55dca1036fd9.mkv", "3743061a9093f7f4" + "a75f45751d777121.mkv"];
+
+test("E: only a long random code counts as a scrambled name", () => {
+  for (const n of [...HASHES, "ABC.xyz.e7e0a4d78cec7b8f39ea.mkv"]) assert.ok(scrambledName(n), n);
+  for (const n of [
+    "Facade.mkv",
+    "01.mkv",
+    "20160101201601012016.mkv",
+    "deadbeefdeadbeefdead.mkv",
+    "HarborLights01Extended1080p.mkv",
+    ".mkv",
+    "",
+  ])
+    assert.ok(!scrambledName(n), n);
+});
+
+test("E: scrambled names with nothing inside: dropped, blocklisted, and the next version is grabbed", async () => {
+  const next = {
+    guid: "n1",
+    title: "[Good] Harbor Lights S01",
+    indexerId: 9,
+    indexer: "x",
+    protocol: "torrent",
+    size: 1,
+    downloadUrl: "http://x/y",
+    episodeIds: ids(85, [1, 2]),
+    label: "S01",
+    group: "Good",
+    why: "next best",
+  };
+  const g = await run("Harbor.Lights.S01.1080p-SCR", HASHES, [1, 2], undefined, (id) =>
+    db.prepare("UPDATE grabs SET candidates = ? WHERE id = ?").run(JSON.stringify([next]), id),
+  );
+  assert.equal(g.state, "failed");
+  assert.match(g.error ?? "", /scrambled name/);
+  assert.ok(blocked("Harbor.Lights.S01.1080p-SCR"));
+  assert.deepEqual(season1(), []);
+  const tried = db.prepare("SELECT 1 FROM decisions WHERE why LIKE 'Trying the next candidate [Good] Harbor Lights S01%'").get();
+  assert.ok(tried, "the next candidate is tried");
+});
+
+test("E: scrambled files that can't be read, hold a title, or sit in a named folder still wait for you", async () => {
+  const cases: [string, string[], (p: string) => object][] = [
+    [
+      "unreadable",
+      HASHES,
+      () => {
+        throw new Error("ffprobe failed");
+      },
+    ],
+    ["titled", HASHES, () => ({ ...ENG, title: "The Lamp Goes Out" })],
+    ["one-readable-name", [HASHES[0], "The Lamp Goes Out.mkv"], () => ENG],
+    ["named-folders", [`Episode One/${HASHES[0]}`, `Episode Two/${HASHES[1]}`], () => ENG],
+  ];
+  for (const [name, files, probe] of cases) {
+    const g = await run(`Harbor.Lights.S01-${name}`, files, [1, 2], probe);
+    assert.equal(g.state, "needs-attention", name);
+    assert.match(g.error ?? "", /couldn't tell which file is which episode/, name);
+    assert.ok(!blocked(`Harbor.Lights.S01-${name}`), name);
+  }
+});
+
+test("E: scrambled names use the title inside the file", async () => {
+  // Real case: "Cells.at.1.Work" is episode 2. The number in the file name must not be used.
+  const inner: Record<string, string> = {
+    "Lights.at.1.Work.mkv": "Harbor Lights - S01E02 - Two",
+    "Lights.at.Work.mkv": "Harbor Lights - S01E01 - One",
+  };
+  const g = await run("Harbor.Lights.S01.1080p-Mehul", Object.keys(inner), [1, 2], (p) => ({ ...ENG, title: inner[path.basename(p)] }));
+  assert.equal(g.state, "done", g.error ?? "");
+  assert.deepEqual(season1(), ["Harbor Lights - S01E01.mkv", "Harbor Lights - S01E02.mkv"]);
+  const said = db.prepare("SELECT why FROM decisions WHERE why LIKE 'Imported S01E02%' ORDER BY id DESC LIMIT 1").get() as
+    { why: string } | undefined;
+  if (said) assert.match(said.why, /S01E02/);
+});
+
+test("E: another show's title inside the file, or an unreadable file, never maps it", async () => {
+  const other = await run("Harbor.Lights.S01.720p-ODD", ["aaaa.mkv", "bbbb.mkv"], [3, 4], () => ({
+    ...ENG,
+    title: "Ange Vierge - S01E03",
+  }));
+  assert.match(other.error ?? "", /couldn't tell which file/);
+  const broken = await run("Harbor.Lights.S01.720p-BAD", ["cccc.mkv", "dddd.mkv"], [3, 4], () => {
+    throw new Error("ffprobe failed");
+  });
+  assert.match(broken.error ?? "", /couldn't tell which file/);
+});
+
+test("E: a one-episode grab with extra episodes in it takes the file with the release's own SxxEyy", async () => {
+  const g = await run("Harbor.S01E05.1080p-AiRTV", ["airtv-harbor.s01e05_1080p.mkv", "airtv-harbor.s01e06_1080p.mkv"], [5]);
+  assert.equal(g.state, "done", g.error ?? "");
+  assert.ok(season1().includes("Harbor Lights - S01E05.mkv") && !season1().includes("Harbor Lights - S01E06.mkv"));
+});
+
+test("E: a bracketed [SP06] special numbered 01 doesn't clash with episode 1", async () => {
+  const g = await run(
+    "[Moo] Harbor Lights 07-08 + Special",
+    ["[Moo] Harbor Lights - 07.mkv", "[Moo] Harbor Lights - 08.mkv", "[Moo] Harbor Lights [SP06] Special Anime - 07.mkv"],
+    [7, 8],
+  );
+  assert.equal(g.state, "done", g.error ?? "");
+});
+
+// ---- F: review of the fixes above (2026-12-29): extras, other numbering and doubtful downloads
+
+test("F: names without the show that call themselves an extra, a recap or two episodes stay unmapped", () => {
+  for (const name of [
+    "[G] 01 - OVA.mkv",
+    "[G] 03 Preview.mkv",
+    "[G] 07.5 - Recap.mkv",
+    "[G] 07.5.mkv",
+    "S01E07.5 - Recap.mkv",
+    "S01E03 - OVA.mkv",
+    "Episode 03 - Commentary.mkv",
+    "E03 - Trailer.mkv",
+    "[G] 5 Centimeters Movie.mkv",
+    "[G] 5 Centimeters.mkv",
+    "[G] 03 - Season 2.mkv",
+    "S01E01 & E02 - x.mkv",
+    "Episode 01 & 02.mkv",
+  ])
+    assert.equal(epOf(name), null, name);
+  assert.equal(epOf("Episode 01 - Beach.mkv", FULL, "OVA"), null, "an OVA folder");
+  assert.deepEqual(epOf("[G] 03 - Title.ogm"), [3], "a file without the show's name");
+});
+
+test("F: without the show's name, '13' in a season 2 pack is never season 2's first episode", () => {
+  addShow(86, 860086, "Lantern Row", 12);
+  const put = cache.prepare(
+    "INSERT INTO episodes (id, series_id, season, episode, absolute, title, monitored, has_file, runtime) VALUES (?, 86, 2, ?, ?, 'x', 1, 0, 24)",
+  );
+  for (let n = 1; n <= 24; n++) put.run(86_200 + n, n, 12 + n);
+  const s2 = Array.from({ length: 24 }, (_, i) => 86_201 + i);
+  for (const name of ["Episode 13 - T.mkv", "[G] 13 - T.mkv"]) {
+    const r = identify(name, identifyContext(), { tvdbId: 860086, expect: s2, inPack: true, packDir: "." });
+    assert.ok(!r.resolution?.ok, name);
+  }
+});
+
+test("F: the title inside a file never overrules a name that says what the file is", async () => {
+  const g = await run("Harbor.Lights.S01.1080p-INNER", ["Harbor Lights - NCOP.mkv", "Season 2/10 - b.mkv", "OVA/x.mkv"], [10, 11], () => ({
+    ...ENG,
+    title: "Harbor Lights - S01E10",
+  }));
+  assert.equal(g.state, "needs-attention", g.error ?? "");
+  assert.ok(!season1().includes("Harbor Lights - S01E10.mkv"));
+});
+
+test("F: a one-episode grab never takes an extra or another show's file", async () => {
+  for (const [rel, f] of [
+    ["Harbor.S01E09.1080p-X1", "Extras/Harbor.Ext.S01E09.Commentary.mkv"],
+    ["Harbor.S01E09.1080p-X2", "Totally.Different.S01E09.mkv"],
+  ]) {
+    const g = await run(rel, [f, HASHES[0]], [9]);
+    assert.equal(g.state, "needs-attention", f);
+  }
+  assert.ok(!season1().includes("Harbor Lights - S01E09.mkv"));
+});
+
+test("F: a season the file only seems to be, a lone special, or episodes the library lost: it waits, nothing is blocklisted", async () => {
+  const s3 = db.prepare("SELECT 1").get() && [85_901, 85_902];
+  const setIds = (list: number[]) => (id: number) =>
+    db.prepare("UPDATE grabs SET episode_ids = ? WHERE id = ?").run(JSON.stringify(list), id);
+  const cases: [string, string[], number[] | null][] = [
+    ["Harbor.Lights.S03.PART2", ["[G] Harbor Lights - 05.mkv", "[G] Harbor Lights - 06.mkv"], s3 as number[]],
+    ["Harbor.Lights.S01.LOST", ["Harbor Lights S01E05.mkv", "Harbor Lights S01E06.mkv"], [999_001, 999_002]],
+  ];
+  for (const [rel, files, list] of cases) {
+    const g = await run(rel, files, [1, 2], undefined, setIds(list!));
+    assert.equal(g.state, "needs-attention", `${rel}: ${g.error}`);
+    assert.ok(!blocked(rel), rel);
+  }
+  cache
+    .prepare(
+      "INSERT INTO episodes (id, series_id, season, episode, absolute, title, monitored, has_file, runtime) VALUES (85950, 85, 0, 1, NULL, 'Extra', 1, 0, 24)",
+    )
+    .run();
+  const sp = await run("Harbor.Lights.S01.SPECIAL", ["Harbor Lights S00E01.mkv", "Harbor Lights NCOP.mkv"], FULL);
+  assert.equal(sp.state, "needs-attention");
+  assert.doesNotMatch(sp.error ?? "", /season 0/);
+  assert.ok(!blocked("Harbor.Lights.S01.SPECIAL"));
+});
+
+test("F: a grab you remove while its files are read stays removed", async () => {
+  let gid = 0;
+  const g = await run(
+    "Harbor.Lights.S01.GONE",
+    HASHES,
+    [1, 2],
+    () => {
+      db.prepare("UPDATE grabs SET state = 'failed', error = 'removed by you' WHERE id = ?").run(gid);
+      return ENG;
+    },
+    (id) => (gid = id),
+  );
+  assert.equal(g.error, "removed by you");
+  assert.ok(!blocked("Harbor.Lights.S01.GONE"));
+});
+
+test("F: a dropped download offers Keep anyway", () => {
+  const why = "X failed verification: every file has a scrambled name and nothing inside says which episode it is. Blocklisted it";
+  assert.ok(fixesFor(why, { grabId: 1, tvdbId: NONAME }).some((f) => f.action === "keepAnyway"));
 });

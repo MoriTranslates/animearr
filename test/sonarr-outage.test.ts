@@ -16,7 +16,7 @@ fs.writeFileSync(path.join(process.env.ANIMEARR_CONFIG, "cache", "anime-list-mas
 
 const { cache, db, listJobs } = await import("../server/system/db.js");
 const { patchSettings } = await import("../server/system/settings.js");
-const { syncLibrary } = await import("../server/library/library.js");
+const { syncLibrary, lastSync } = await import("../server/library/library.js");
 const { addShow } = await import("../server/library/native.js");
 const L = await import("../server/library/importLists.js");
 
@@ -96,6 +96,7 @@ test("before any complete Sonarr answer, Add and import lists refuse instead of 
   const r = await syncLibrary(true);
   assert.ok(r.errors.length, "the sync reports the outage");
   assert.equal(syncJob()?.state, "error");
+  assert.equal(lastSync(), null, "a failed sync isn't the last sync: the hourly check tries again");
   assert.deepEqual(cachedShows(), []);
 
   let mediaCalls = 0;
@@ -147,13 +148,23 @@ test("a good sync fills the cache", async () => {
   assert.equal(syncJob()?.state, "done");
 });
 
+test("a show row rebuilt later (the file scan does this every 30 minutes) doesn't count as a sync", () => {
+  const at = lastSync();
+  assert.ok(at && Date.now() - at < 60_000);
+  cache.prepare("UPDATE series SET synced_at = ? WHERE id = 1").run(Date.now() + 9e8);
+  assert.equal(lastSync(), at);
+  cache.prepare("UPDATE series SET synced_at = ? WHERE id = 1").run(at);
+});
+
 // ---------------------------------------------------------------- Sonarr fails in every way: the cache stays
 
 for (const mode of ["down", "timeout", "500", "empty", "partial", "notList", "badJson", "badItem"] as const)
   test(`series list ${mode}: the cached shows and episodes stay and the sync reports a problem`, async () => {
     seriesMode = mode;
+    const at = lastSync();
     const r = await syncLibrary();
     assert.ok(r.errors.length, `errors reported for ${mode}`);
+    assert.equal(lastSync(), at, "an unanswered sync keeps the old time");
     assert.equal(r.removed, 0);
     assert.equal(syncJob()?.state, "error");
     assert.deepEqual(cachedShows(), [1, 2, 3]);

@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const UNPACK_DIR = "_animearr_unpacked";
-const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm)$/i;
+const VIDEO = /\.(mkv|mp4|avi|m4v|ts|webm|ogm)$/i;
 const ARCHIVE = /\.(rar|zip|7z)$|\.(7z|zip)\.\d{3}$/i;
 const MIN_VIDEO = 30e6;
 

@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { sidecarLang, toLang } from "../core/langs.js";
+import { EN_GROUPS, type ParsedRelease } from "../core/parser.js";
 
 export interface ProbeResult {
   subs: string[];
@@ -14,6 +15,10 @@ export interface ProbeResult {
   sidecars: string[];
   /** Subtitle tracks with no language tag (und). */
   untagged: number;
+  /** Of those, the ones not marked forced or titled signs/songs: they can be full dialogue. */
+  untaggedFull?: number;
+  /** The title stored inside the file ("Show - S01E02 - Name"), when it has one. */
+  title?: string | null;
   /** Languages that only have a forced / signs / songs track (these never count as subtitles). */
   forced?: string[];
 }
@@ -45,7 +50,7 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
         "-v",
         "error",
         "-show_entries",
-        "stream=codec_type,codec_name:stream_disposition=forced:stream_tags=language,title:format=duration",
+        "stream=codec_type,codec_name:stream_disposition=forced:stream_tags=language,title:format=duration:format_tags=title",
         "-of",
         "json",
         file,
@@ -56,20 +61,23 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
         try {
           const j = JSON.parse(stdout) as {
             streams?: { codec_type: string; disposition?: { forced?: number }; tags?: { language?: string; title?: string } }[];
-            format?: { duration?: string };
+            format?: { duration?: string; tags?: { title?: string } };
           };
           const subs = new Set<string>();
           const forced = new Set<string>();
           const audio = new Set<string>();
           let untagged = 0;
+          let untaggedFull = 0;
           for (const s of j.streams ?? []) {
             let l = toLang(s.tags?.language ?? "");
             if ((!l || l === "und") && s.tags?.title) l = NAME_LANG.find(([re]) => re.test(s.tags!.title!))?.[1] ?? l;
             if (s.codec_type === "subtitle") {
               const title = s.tags?.title ?? "";
               const partial = s.disposition?.forced === 1 || (PARTIAL_TRACK.test(title) && !FULL_TRACK.test(title));
-              if (!l || l === "und") untagged++;
-              else if (partial) forced.add(l);
+              if (!l || l === "und") {
+                untagged++;
+                if (!partial) untaggedFull++;
+              } else if (partial) forced.add(l);
               else subs.add(l);
             } else if (s.codec_type === "audio" && l && l !== "und") audio.add(l);
           }
@@ -91,6 +99,8 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
             durationSec: j.format?.duration ? Number(j.format.duration) : null,
             sidecars,
             untagged,
+            untaggedFull,
+            title: j.format?.tags?.title?.trim() || null,
             forced: [...forced].filter((l) => !subs.has(l)),
           });
         } catch (e) {
@@ -99,6 +109,24 @@ export function ffprobe(file: string, bin = process.env.FFPROBE_PATH || "ffprobe
       },
     );
   });
+}
+
+/**
+ * The language of a file's one subtitle track when the track itself doesn't say: English, when the release is by a group
+ * known for English subtitles and its name says nothing else. Old HorribleSubs files are like this: every one was
+ * rejected and blocklisted, one episode after another (2026-12-29). null = can't tell, and the check stays strict: more
+ * than one track, a signs/forced track, any tagged subtitle, or a name that points to another language.
+ */
+export function untaggedSubLang(p: ProbeResult, release: ParsedRelease, subLangs: string[]): string | null {
+  const h = release.hints;
+  if (p.untagged !== 1 || p.untaggedFull !== 1 || p.subs.length || p.sidecars.length || p.forced?.length) return null;
+  if (!subLangs.some((l) => l.split("-")[0] === "en")) return null;
+  if (!EN_GROUPS.includes((release.group ?? "").toLowerCase())) return null;
+  // A dub's one untagged track is often signs only, and another language in the name may be the subtitles' too.
+  if (h.audio.some((l) => l !== "ja") || h.dualAudio) return null;
+  if (p.audio.length && !p.audio.some((l) => l.split("-")[0] === "ja")) return null;
+  if (h.raw || h.jpMarket || h.multiSubs || h.subs.some((l) => l !== "en")) return null;
+  return "en";
 }
 
 export interface VerifyVerdict {
